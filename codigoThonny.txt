@@ -1,0 +1,76 @@
+from machine import Pin, ADC
+from time import sleep
+import network
+import umqtt.simple as mqtt
+
+
+SSID = "DORMITORIOS"
+PASSWORD = "FU3RT35_W1F1"
+
+wifi = network.WLAN(network.STA_IF)
+wifi.active(True)
+wifi.connect(SSID, PASSWORD)
+while not wifi.isconnected():
+    sleep(0.5)
+print("WiFi OK")
+
+
+mq = ADC(Pin(34))
+mq.atten(ADC.ATTN_11DB)
+
+
+ledV = Pin(12, Pin.OUT)
+ledA = Pin(13, Pin.OUT)
+ledR = Pin(14, Pin.OUT)
+
+def leds(v, a, r):
+    ledV.value(v)
+    ledA.value(a)
+    ledR.value(r)
+
+
+BROKER = "broker.emqx.io"
+
+modo = "auto"
+
+def callback(topic, msg):
+    global modo
+    msg = msg.decode()
+
+    if msg in ["auto", "manual"]:
+        modo = msg
+        print("Modo:", modo)
+
+    if modo == "manual":
+        if msg == "led_verde": leds(1,0,0)
+        elif msg == "led_amarillo": leds(0,1,0)
+        elif msg == "led_rojo": leds(0,0,1)
+
+client = mqtt.MQTTClient("esp32_mq135", BROKER)
+client.set_callback(callback)
+client.connect()
+client.subscribe("control/mode")
+
+print("Sistema iniciado")
+
+while True:
+    client.check_msg()
+
+    valor = mq.read()
+    client.publish("sensor/air", str(valor))
+
+    if modo == "auto":
+        if valor < 300:
+            estado = "estable"
+            leds(1,0,0)
+        elif valor < 400:
+            estado = "regular"
+            leds(0,1,0)
+        else:
+            estado = "critico"
+            leds(0,0,1)
+
+        client.publish("sensor/estado", estado)
+
+    sleep(1)
+
